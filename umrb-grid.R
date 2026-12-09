@@ -84,8 +84,10 @@ sf::read_sf("/vsizip//Users/bocinsky/git/mt-climate-office/umrb-ace/data-raw/fwm
 # Cells added to or removed from the network after the 2021 grid was drawn.
 # Removed cells are lowercased in the shapefile, which marks them as not
 # included, and dropped from the geojson. This section can be re-run safely.
-grid_removed <- c("J-13")  # 2026-10-21: J-13 will not be filled
-grid_added <- c("E-9")     # 2026-10-21: E-9 will get a site, despite being <40% in the UMRB
+grid_removed <- c("J-13",  # 2026-10-21: J-13 will not be filled
+                  "B-11")  # 2026-12-09: USACE approved siting acelauri in B-12 instead
+grid_added <- c("E-9",     # 2026-10-21: E-9 will get a site, despite being <40% in the UMRB
+                "B-12")    # 2026-12-09: acelauri (Laurin), in place of B-11
 
 raw_grid <-
   sf::read_sf("data-raw/fwmesonetgrid19oct2021")
