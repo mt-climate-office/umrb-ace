@@ -215,7 +215,8 @@ logo_scatter <- function(logos){
 # Funders and the University of Montana, in a strip below the map.
 # Logos are centered vertically in the strip unless `bottom` (inches above
 # the bottom of the figure) is given.
-logo_strip <- function(logos, gap = 0.45){
+# `raise` (inches) lifts the centered logos toward the map.
+logo_strip <- function(logos, gap = 0.45, raise = 0){
   imgs <- purrr::map(logos$file, read_logo)
   widths <- logos$height * purrr::map_dbl(imgs, ~ ncol(.x) / nrow(.x))
   lefts <- cumsum(c(0, head(widths, -1) + gap)) - (sum(widths) + gap * (length(widths) - 1)) / 2
@@ -225,7 +226,7 @@ logo_strip <- function(logos, gap = 0.45){
                 grid::rasterGrob(img,
                                  interpolate = TRUE,
                                  x = unit(0.5, "npc") + unit(left, "in"),
-                                 y = if(is.na(bottom)) unit(0.5, "npc") else unit(bottom, "in"),
+                                 y = if(is.na(bottom)) unit(0.5, "npc") + unit(raise, "in") else unit(bottom, "in"),
                                  height = unit(height, "in"),
                                  just = c("left", if(is.na(bottom)) "centre" else "bottom"))
               }) %>%
@@ -311,15 +312,18 @@ map_theme <-
                                   l = 0.2, unit = "npc")
   )
 
-# `drop` lowers the credit (in inches) below the bottom of the map panel
-credit <- function(extra = NULL, family = "", drop = 0){
+# `drop` lowers the credit (in inches) below the bottom of the map panel;
+# `status = FALSE` omits the station status source line
+credit <- function(extra = NULL, family = "", drop = 0, status = TRUE){
   annotation_custom(
     gridtext::textbox_grob(
-      text = paste0("Station status from the UMRB Site Status Database (",
-                    basename(status_database) %>%
-                      stringr::str_extract("\\d+ \\w+ \\d{4}"),
-                    ").<br>
-      Map produced by the Montana Climate Office on ", format(Sys.Date(), "%B %d, %Y"), ".", extra),
+      text = paste0(if(status)
+                      paste0("Station status from the UMRB Site Status Database (",
+                             basename(status_database) %>%
+                               stringr::str_extract("\\d+ \\w+ \\d{4}"),
+                             ").<br>"),
+                    "Tribal reservation boundaries (white) from the US Census.<br>",
+                    "Map produced by the Montana Climate Office on ", format(Sys.Date(), "%B %d, %Y"), ".", extra),
       x = unit(0.98, "npc"),
       y = unit(0, "npc") - unit(drop, "in"),
       width = unit(0.6, "npc"),
@@ -432,6 +436,220 @@ p_tribal <-
   theme(legend.spacing.y = unit(0, "pt")) +
   coord_sf(clip = "off")
 
+## University version
+# Each cell is filled with the color of the university whose mesonet
+# operates it, and the university logos replace the mesonet logos.
+#
+# Logos are official files from each university (fetched 2026-11-23):
+#   UM-Maroon.png    already in the repo
+#   logos/sdsu.svg   https://www.sdstate.edu/themes/custom/jackrabbit/logo_dark.svg
+#                    (the university's website logo; the brand toolbox's
+#                    download sits behind an SDSU Box login)
+#   logos/unl.svg    R-UNL/RGB (HEX)/R-UN_L_HEX.svg from
+#                    https://ucomm.unl.edu/system/files/2024-10/UNL-Wordmark.zip
+#   logos/uwyo.png   https://www.uwyo.edu/_resources/img/logos/UWSignature_line_Brown.png
+#                    (the university's website logo; the brand portal
+#                    requires a UW login)
+#   logos/ndsu.png   https://www.ndsu.edu/sites/default/files/2025-07/NDSU-stacked-greenbox.png
+# The SVGs were rasterized with a transparent background:
+#   magick -background none -density 600  logos/sdsu.svg -trim +repage logos/sdsu.png
+#   magick -background none -density 3600 logos/unl.svg  -trim +repage logos/unl.png
+#
+# Colors are the brand primaries published by SDSU, UNL and NDSU; UM's and
+# UW's are read from their logo files.
+#
+# Logos are sized so the lettering of each university's name comes out the
+# same height, rather than the logos' boxes. `text_frac` is the height of the
+# name's body lettering as a fraction of the (trimmed) logo's height, measured
+# from the pixel rows of the files:
+#   UM    "MONTANA" capitals                     286 / 606 px
+#   NDSU  geometric mean of the "NDSU" capitals  257 / 458 px
+#         and the "NORTH DAKOTA ..." capitals    117 / 458 px
+#   UW    "NIVERSITY OF WYOMING" small capitals   60 / 150 px
+#   UNL   "ebraska" x-height                     345 / 1087 px
+#   SDSU  "OUTH DAKOTA ..." small capitals       127 / 993 px
+# `adjust` then scales a logo by eye: SDSU's large icon makes it heavy at
+# equal lettering, UNL's small secondary text makes it light, and UW's
+# single long line would otherwise run into Montana.
+# Rows are in legend order, north to south.
+universities <-
+  tibble::tribble(
+    ~Network,             ~university, ~color,    ~file,            ~text_frac,             ~adjust,
+    "MT Climate Office",  "UM",        "#5D051E", "UM-Maroon.png",  286 / 606,              1.15,
+    "NDAWN",              "NDSU",      "#00583D", "logos/ndsu.png", sqrt(257 * 117) / 458,  1,
+    "Wyoming Mesonet",    "UW",        "#492F24", "logos/uwyo.png", 60 / 150,               0.85,
+    "SD Mesonet",         "SDSU",      "#0033A0", "logos/sdsu.png", 127 / 993,              0.7,
+    "NE Mesonet",         "UNL",       "#D00000", "logos/unl.png",  345 / 1087,             1.15
+  ) %>%
+  dplyr::mutate(university = factor(university, levels = university))
+
+# Cells without a station take the network of their state. The four
+# "TBD" cells straddle the Iowa and Minnesota borders; three already hold
+# SD Mesonet candidates, so the fourth (AL-18) goes to SD Mesonet as well.
+state_networks <- c(MT = "MT Climate Office",
+                    ND = "NDAWN",
+                    SD = "SD Mesonet",
+                    NE = "NE Mesonet",
+                    WY = "Wyoming Mesonet",
+                    TBD = "SD Mesonet")
+
+grid_universities <-
+  grid %>%
+  dplyr::left_join(site_status %>%
+                     sf::st_drop_geometry() %>%
+                     dplyr::distinct(Cell, Network),
+                   by = "Cell") %>%
+  dplyr::mutate(Network = dplyr::coalesce(Network, state_networks[State])) %>%
+  dplyr::left_join(universities, by = "Network")
+
+stopifnot(
+  # every cell is assigned exactly once
+  !anyNA(grid_universities$university),
+  nrow(grid_universities) == nrow(grid)
+)
+
+university_counts <-
+  grid_universities %>%
+  sf::st_drop_geometry() %>%
+  dplyr::count(university, .drop = FALSE)
+
+# The legend is drawn by hand so the logos can stand in for the labels: each
+# row is a swatch of the university's color, holding its cell count, and the
+# university's logo. NDSU's logo is drawn at the swatch's height and the
+# others are scaled to match its lettering (see `text_frac` and `adjust`).
+# Rows are `pitch` inches apart, with each logo centered on its swatch.
+# `center` lifts the legend's center (in inches) from the middle of the
+# figure; the default tucks it below western Montana. `x` is a fraction
+# of the figure width.
+university_legend <- function(family = "",
+                              reference = "NDSU",
+                              x = 0.05,
+                              center = -0.9,
+                              pitch = 0.68,
+                              swatch = c(0.42, 0.3)){
+  imgs <- purrr::map(universities$file, read_logo)
+  ref <- universities$university == reference
+  name_height <- swatch[2] * universities$text_frac[ref] / universities$adjust[ref]
+  heights <- name_height / universities$text_frac * universities$adjust
+  n_rows <- nrow(universities)
+  # vertical center of each row, in inches below the
+  # legend's top
+  centers <- pitch * (seq_len(n_rows) - 0.5)
+  legend_top <- center + n_rows * pitch / 2
+
+  from_top <- function(inches) unit(0.5, "npc") + unit(legend_top - inches, "in")
+  left <- unit(x, "npc")
+  text_gp <- function(...) grid::gpar(fontfamily = family, ...)
+
+  row_grobs <-
+    purrr::pmap(list(imgs, heights, centers, universities$color, university_counts$n),
+                \(img, height, center, color, n){
+                  grid::gList(
+                    grid::rectGrob(x = left, y = from_top(center),
+                                   width = unit(swatch[1], "in"),
+                                   height = unit(swatch[2], "in"),
+                                   just = c("left", "centre"),
+                                   gp = grid::gpar(fill = color, col = "grey35", lwd = 0.5)),
+                    grid::textGrob(n,
+                                   x = left + unit(swatch[1] / 2, "in"), y = from_top(center),
+                                   gp = text_gp(fontsize = 10, fontface = "bold", col = "white")),
+                    grid::rasterGrob(img,
+                                     interpolate = TRUE,
+                                     x = left + unit(swatch[1] + 0.14, "in"),
+                                     y = from_top(center),
+                                     height = unit(height, "in"),
+                                     just = c("left", "centre"))
+                  )
+                })
+
+  do.call(grid::gList, row_grobs) %>%
+    grid::gTree(children = .)
+}
+
+# The title, centered across the top of the figure, and the legend
+university_overlay <- function(family = ""){
+  grid::gTree(children = grid::gList(
+    grid::textGrob("Upper Missouri River Basin Soil Moisture and Snowpack Monitoring Network",
+                   x = unit(0.5, "npc"),
+                   y = unit(1, "npc") - unit(0.15, "in"),
+                   just = c("centre", "top"),
+                   gp = grid::gpar(fontfamily = family, fontsize = 18, fontface = "bold")),
+    university_legend(family)
+  ))
+}
+
+# Only reservations that overlap the grid; those wholly outside it (touching
+# its edge doesn't count) are left off. Overlapping ones are drawn whole.
+grid_union <- sf::st_union(grid)
+reservations_in_grid <-
+  reservations %>%
+  dplyr::filter(
+    purrr::map_dbl(sf::st_geometry(.),
+                   \(g) sf::st_sfc(g, crs = sf::st_crs(grid_union)) %>%
+                     sf::st_intersection(grid_union) %>%
+                     sf::st_area() %>%
+                     as.numeric() %>%
+                     sum()) > 0
+  )
+
+# `show_reservations` draws the reservation boundaries that overlap the grid. `cell_color`, if given,
+# outlines the grid cells in that color above the hillshade; otherwise the
+# cells keep ggplot's default outline beneath it.
+university_map <- function(show_reservations = TRUE, cell_color = NULL){
+  ggplot(states) +
+    # with no `cell_color`, leave ggplot's default outline untouched
+    do.call(geom_sf, c(list(data = grid_universities,
+                            mapping = aes(fill = university)),
+                       if(!is.null(cell_color)) list(color = NA))) +
+    scale_fill_manual(values = universities %$% magrittr::set_names(color, university),
+                      drop = FALSE,
+                      # drawn by university_legend()
+                      guide = "none"
+    ) +
+    hill_layers +
+    list(
+      if(!is.null(cell_color))
+        geom_sf(data = grid_universities,
+                fill = NA,
+                color = cell_color,
+                linewidth = 0.15)
+    ) +
+    geom_sf(data = states,
+            fill = NA,
+            linewidth = 0.5) +
+    # reservations sit above the state boundaries
+    list(
+      if(show_reservations)
+        geom_sf(data = reservations_in_grid,
+                fill = NA,
+                color = "white",
+                linewidth = 0.3)
+    ) +
+    # stations on top of everything
+    # geom_sf(data = site_status %>%
+    #           dplyr::filter(status == "Operational"),
+    #         mapping = aes(shape = "Operational Station"),
+    #         size = 1,
+    #         fill = "black",
+    #         color = "white",
+    #         stroke = 0.3) +
+    scale_shape_manual(values = c(`Operational Station` = 21),
+                       guide = "none") +
+    map_theme +
+    # room for the title
+    theme(plot.margin = ggplot2::margin(t = 0.05, r = 0, b = 0, l = 0.2, unit = "npc")) +
+    coord_sf(clip = "off")
+}
+
+# Both versions outline the cells with a faint white grid
+university_grid <- scales::alpha("white", 0.3)
+
+p_university <- university_map(cell_color = university_grid)
+
+# A cleaner version, without the reservation boundaries
+p_university_plain <- university_map(show_reservations = FALSE,
+                                     cell_color = university_grid)
+
 # On this Mac, systemfonts (which ragg uses) cannot match bold or italic faces
 # by family name and silently falls back to the regular face. Registering
 # Helvetica's faces by file under an alias makes them reachable for the PNGs.
@@ -455,29 +673,40 @@ if(!(png_family %in% systemfonts::registry_fonts()$family)){
 
 # The credit is added here, not in the plot definitions, because the
 # textbox fixes its font family when it is created
-build_map <- function(p, credit_extra = NULL, credit_drop = 0, family = ""){
+# `overlay` builds the grob drawn over the whole figure, given the font family
+build_map <- function(p, credit_extra = NULL, credit_drop = 0, family = "",
+                      overlay = \(family) logo_scatter(mesonet_logos),
+                      strip_logos = partner_logos,
+                      strip_height = 0.85,
+                      strip_raise = 0,
+                      credit_status = TRUE){
   p <- p +
-    credit(credit_extra, family = family, drop = credit_drop) +
+    credit(credit_extra, family = family, drop = credit_drop, status = credit_status) +
     theme(text = element_text(family = family))
 
   gt <- ggplot_gtable(ggplot_build(p))
   gt$layout$clip[gt$layout$name == "panel"] <- "off"
 
-  # Add the partner logo strip as its own row beneath the map
+  # Add the partner logo strip as its own row beneath the map, unless
+  # `strip_logos` is NULL
+  if(!is.null(strip_logos))
+    gt <- gt %>%
+      gtable::gtable_add_rows(unit(strip_height, "in"), pos = -1) %>%
+      gtable::gtable_add_grob(logo_strip(strip_logos, raise = strip_raise),
+                              t = -1, l = 1, r = -1,
+                              clip = "off",
+                              name = "partner_logos")
+
   gt %>%
-    gtable::gtable_add_rows(unit(0.85, "in"), pos = -1) %>%
-    gtable::gtable_add_grob(logo_strip(partner_logos),
-                            t = -1, l = 1, r = -1,
-                            clip = "off",
-                            name = "partner_logos") %>%
-    gtable::gtable_add_grob(logo_scatter(mesonet_logos),
+    gtable::gtable_add_grob(overlay(family),
                             t = 1, b = -1, l = 1, r = -1,
                             clip = "off",
-                            name = "mesonet_logos")
+                            name = "overlay")
 }
 
-save_map <- function(p, filename, credit_extra = NULL, credit_drop = 0){
-  ggsave(plot = build_map(p, credit_extra, credit_drop, family = png_family),
+# `...` passes the overlay and logo strip through to build_map()
+save_map <- function(p, filename, credit_extra = NULL, credit_drop = 0, ...){
+  ggsave(plot = build_map(p, credit_extra, credit_drop, family = png_family, ...),
          filename = paste0(filename, ".png"),
          width = 10,
          height = 6,
@@ -486,7 +715,7 @@ save_map <- function(p, filename, credit_extra = NULL, credit_drop = 0){
          dpi = 1200
   )
 
-  ggsave(plot = build_map(p, credit_extra, credit_drop),
+  ggsave(plot = build_map(p, credit_extra, credit_drop, ...),
          filename = paste0(filename, ".pdf"),
          width = 10,
          height = 6,
@@ -501,3 +730,14 @@ save_map(p_tribal, "umrb_tribal_status_map",
          credit_extra = "<br>Reservations from the U.S. Census Bureau (2024).",
          # one line lower, so the three-line credit clears Nebraska
          credit_drop = 0.1)
+save_map(p_university, "umrb_university_map",
+         overlay = university_overlay,
+         # no partner logo strip
+         strip_logos = NULL,
+         # cells are colored by university, not status
+         credit_status = FALSE)
+save_map(p_university_plain, "umrb_university_map_plain",
+         overlay = university_overlay,
+         # no partner logo strip
+         strip_logos = NULL,
+         credit_status = FALSE)
