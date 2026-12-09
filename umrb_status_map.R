@@ -35,6 +35,13 @@ normalize_cell <- function(x){
     {paste0(.[,2], "-", .[,3])}
 }
 
+# Cell corrections the database does not carry yet, keyed by site name.
+# Remove each once a newer database agrees. The grid side of each swap is
+# under "Manual grid revisions" in umrb-grid.R.
+cell_overrides <- c(
+  Laurin = "B-12"  # 2026-12-09: USACE approved B-12 instead of B-11
+)
+
 site_status <-
   # suppress warnings about date cells in unused columns
   suppressWarnings(readxl::read_excel(status_database)) %>%
@@ -42,7 +49,8 @@ site_status <-
   dplyr::rename(Site = dplyr::starts_with("Site/Station Name")) %>%
   dplyr::filter(`Station Status` %in% c("Complete", "In-Progress", "Candidate")) %>%
   dplyr::transmute(Site,
-                   Cell = normalize_cell(`Grid Cell ID`),
+                   Cell = dplyr::coalesce(unname(cell_overrides[Site]),
+                                          normalize_cell(`Grid Cell ID`)),
                    Network = Ownership,
                    status = dplyr::recode(`Station Status`,
                                           Complete = "Operational",
